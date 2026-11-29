@@ -109,7 +109,10 @@ class OpenAICompatibleLLMClient(LLMClient):
         options: CompletionOptions | None = None,
     ) -> LLMResponse:
         payload = self._build_payload(messages, options)
-        logger.debug("llm request", extra={"extra_fields": {"payload": payload}})
+        logger.debug(
+            "llm request",
+            extra={"extra_fields": {"model": payload["model"], "message_count": len(messages)}},
+        )
 
         for attempt in range(self._max_retries + 1):
             is_last_attempt = attempt >= self._max_retries
