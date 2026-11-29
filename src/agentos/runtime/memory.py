@@ -1,23 +1,10 @@
-"""会话记忆。
-
-当前实现是**进程内短期记忆**：按 ``session_id`` 保存最近若干轮对话，
-让 Agent 在多轮交互中记住上下文。进程重启即清空；
-持久化存储与长期记忆（向量检索）属于阶段 2 的后续任务。
-
-两个容量约束：
-
-- ``max_messages_per_session``：单个会话只保留最近 N 条消息
-- ``max_sessions``：会话总数上限，超出按 LRU 淘汰最久未使用的会话
-
-截断时按**轮次边界**对齐：只保留从一个 ``user`` 消息开始的完整片段，
-避免把 ``assistant(tool_calls)`` 与其后的 ``tool`` 结果拆散 —— 那样再发给
-OpenAI 兼容接口会因为 tool_calls 缺少对应结果而报错。
-"""
+"""Process-local session history and rolling summaries with turn-aligned trimming."""
 
 from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime
 
 from pydantic import BaseModel, Field
@@ -47,13 +34,31 @@ class SessionState(BaseModel):
     workspace_id: int = DEFAULT_WORKSPACE_ID
     user_id: int = DEFAULT_USER_ID
     messages: list[Message] = Field(default_factory=list)
+    summary: str = ""
+    revision: int = 0
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
     @property
     def turn_count(self) -> int:
-        """已发生的用户轮次数。"""
+        """Return the number of user turns still held as raw messages."""
         return sum(1 for message in self.messages if message.role == MessageRole.USER)
+
+
+@dataclass
+class _ActiveRuns:
+    count: int = 0
+
+
+@dataclass(frozen=True)
+class SessionRun:
+    """Snapshot read by a run and the session identity needed for write-back."""
+
+    key: tuple[int, int, str]
+    active: _ActiveRuns
+    revision: int
+    messages: list[Message]
+    summary: str
 
 
 class MemoryStore:
@@ -62,11 +67,15 @@ class MemoryStore:
     def __init__(self, settings: MemorySettings | None = None) -> None:
         self._settings = settings or MemorySettings()
         self._sessions: OrderedDict[tuple[int, int, str], SessionState] = OrderedDict()
+        self._active: dict[tuple[int, int, str], _ActiveRuns] = {}
+
+    @property
+    def settings(self) -> MemorySettings:
+        """Return the settings used to store and present session history."""
+        return self._settings
 
     @staticmethod
-    def _scope(
-        workspace_id: int | None = None, user_id: int | None = None
-    ) -> tuple[int, int]:
+    def _scope(workspace_id: int | None = None, user_id: int | None = None) -> tuple[int, int]:
         return (
             workspace_id or get_workspace_id() or DEFAULT_WORKSPACE_ID,
             user_id if user_id is not None else get_user_id() or DEFAULT_USER_ID,
@@ -132,24 +141,70 @@ class MemoryStore:
         user_id: int | None = None,
     ) -> SessionState:
         """把本轮新增消息追加到当前租户的会话。"""
-        scope = self._scope(workspace_id, user_id)
-        key = (*scope, session_id)
+        key = self._key(session_id, workspace_id, user_id)
+        return self._append(key, messages)
+
+    def _append(self, key: tuple[int, int, str], messages: Sequence[Message]) -> SessionState:
         state = self._sessions.get(key)
         if state is None:
             state = SessionState(
-                session_id=session_id,
-                workspace_id=scope[0],
-                user_id=scope[1],
+                session_id=key[2], workspace_id=key[0], user_id=key[1],
             )
             self._sessions[key] = state
 
-        state.messages.extend(messages)
-        state.messages = _trim_turns(state.messages, self._settings.max_messages_per_session)
+        limit = self._settings.max_messages_per_session
+        combined = [*state.messages, *messages]
+        if self._settings.session_compression_enabled:
+            # Leave room for turns awaiting the next successful summary.
+            limit *= 10
+        state.messages = _trim_turns(combined, limit)
+        if not state.messages and self._settings.session_compression_enabled:
+            # A single tool-heavy turn can exceed the buffer on its own.
+            for index in range(len(combined) - 1, -1, -1):
+                if combined[index].role == MessageRole.USER:
+                    state.messages = combined[index:]
+                    break
+        state.revision += 1
         state.updated_at = utcnow()
 
         self._sessions.move_to_end(key)
         self._evict()
         return state
+
+    def begin_run(self, session_id: str) -> SessionRun:
+        """Capture history and register an in-flight run in the current tenant."""
+        key = self._key(session_id)
+        state = self.get(session_id)
+        active = self._active.setdefault(key, _ActiveRuns())
+        active.count += 1
+        return SessionRun(
+            key, active, state.revision if state else 0,
+            list(state.messages) if state else [], state.summary if state else "",
+        )
+
+    def end_run(self, run: SessionRun) -> None:
+        """Release the in-flight registration after completion or cancellation."""
+        run.active.count -= 1
+        if run.active.count == 0 and self._active.get(run.key) is run.active:
+            del self._active[run.key]
+
+    def append_run(
+        self,
+        run: SessionRun,
+        messages: Sequence[Message],
+        *,
+        summary: str | None = None,
+        summarized_count: int = 0,
+    ) -> bool:
+        """Atomically persist a successful run without reviving a cleared session."""
+        if self._active.get(run.key) is not run.active:
+            return False
+        state = self._sessions.get(run.key)
+        if state is not None and summary is not None and state.revision == run.revision:
+            state.summary = summary
+            state.messages = state.messages[summarized_count:]
+        self._append(run.key, messages)
+        return True
 
     def clear(
         self,
@@ -159,7 +214,9 @@ class MemoryStore:
         user_id: int | None = None,
     ) -> bool:
         """删除当前租户会话，返回是否确实存在。"""
-        return self._sessions.pop(self._key(session_id, workspace_id, user_id), None) is not None
+        key = self._key(session_id, workspace_id, user_id)
+        self._active.pop(key, None)
+        return self._sessions.pop(key, None) is not None
 
     def list(
         self,
@@ -169,22 +226,16 @@ class MemoryStore:
     ) -> list[SessionState]:
         """返回当前租户全部会话，最近更新的排在前面。"""
         scope = self._scope(workspace_id, user_id)
-        return [
-            state
-            for key, state in reversed(self._sessions.items())
-            if key[:2] == scope
-        ]
+        return [state for key, state in reversed(self._sessions.items()) if key[:2] == scope]
 
     def _evict(self) -> None:
         """按 LRU 淘汰超出上限的会话。"""
         while len(self._sessions) > self._settings.max_sessions:
-            self._sessions.popitem(last=False)
+            key, _ = self._sessions.popitem(last=False)
+            self._active.pop(key, None)
 
     def __contains__(self, session_id: object) -> bool:
-        return (
-            isinstance(session_id, str)
-            and self._key(session_id) in self._sessions
-        )
+        return isinstance(session_id, str) and self._key(session_id) in self._sessions
 
     def __len__(self) -> int:
         scope = self._scope(None, None)

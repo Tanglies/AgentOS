@@ -152,14 +152,26 @@ curl.exe http://127.0.0.1:8000/api/v1/api-keys `
 | 变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `AGENTOS_MEMORY__DEFAULT_SESSION_ID` | `default` | 未传 `session_id` 时使用的会话；设为空字符串则恢复无状态 |
-| `AGENTOS_MEMORY__MAX_MESSAGES_PER_SESSION` | `50` | 单会话保留的最大消息条数（1-1000） |
+| `AGENTOS_MEMORY__MAX_MESSAGES_PER_SESSION` | `50` | 单会话的消息窗口大小（1-1000） |
 | `AGENTOS_MEMORY__MAX_SESSIONS` | `1000` | 进程内会话数上限，超出按 LRU 淘汰 |
+| `AGENTOS_MEMORY__SESSION_COMPRESSION_ENABLED` | `false` | 为会话历史启用滑动窗口和滚动摘要 |
+| `AGENTOS_MEMORY__SESSION_CONTEXT_TOKEN_BUDGET` | `12000` | 触发会话历史压缩的近似 token 阈值（256-1000000） |
+| `AGENTOS_MEMORY__SESSION_SUMMARY_MAX_TOKENS` | `512` | 摘要输出上限（32-4096），实际取该值和上下文阈值的四分之一中的较小值 |
 
 **优先级**：显式 `session_id` > 显式 `history`（调用方自行管理，不读写记忆）> 默认会话。
 
-截断按**完整轮次**对齐：只保留从一个 `user` 消息开始的片段，
-避免把 `assistant(tool_calls)` 与其后的 `tool` 结果拆散 —— 那样再发给
-OpenAI 兼容接口会因为 tool_calls 缺少对应结果而报错。
+默认按完整轮次裁剪会话。设置 `AGENTOS_MEMORY__SESSION_COMPRESSION_ENABLED=true` 后，
+Runtime 在每次请求主模型前检查消息数和估算 token 数。超出时，它保留当前轮次、
+将最近能容纳的完整历史轮次留在窗口内，并调用当前模型，把更早的轮次与上一份摘要合并。
+主模型会同时收到摘要和窗口内的消息。工具调用和结果始终随所属轮次保留。
+
+摘要和新轮次在运行成功后写回同一会话。如果摘要失败，本次使用已有摘要和最近的完整轮次，
+未成功摘要的消息暂时保留，供后续请求重试。原文缓存超过窗口设置的十倍消息时按轮次淘汰，
+最近一轮始终完整保留。待摘要原文过大时，摘要请求会保留其首尾，并标记中间省略的内容。
+摘要使用当前模型，会增加模型调用和用量。内置 Echo 模型仅应用滑动窗口。
+
+设定的 token 阈值用于触发压缩。实际模型上限以供应商为准，单个过大的当前轮次仍可能超限。
+清除会话、LRU 淘汰或重启进程会移除对应的短期原文和摘要。
 
 **长期记忆**跨会话保留，落盘到 SQLite：
 

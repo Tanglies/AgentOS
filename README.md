@@ -93,7 +93,7 @@ The dependency direction remains `api -> runtime -> llm`; `database` and `evalua
 | Tool System | JSON-schema based declarations, argument validation, execution timeout, parallel-safe execution, error feedback |
 | Built-in Tools | Time, calculation, sandboxed filesystem, safe shell executor, web fetch/search, memory, planning, delegation |
 | Tool Policy | Workspace and Agent scoped visibility, route permissions, and Runtime execution-time permission checks |
-| Memory | LRU session memory plus SQLite-backed long-term memory with workspace/user scope, context budgets, and cursor pagination |
+| Memory | LRU session memory with optional rolling summaries, plus scoped SQLite-backed long-term memory with recall budgets and cursor pagination |
 | Planning | Task decomposition, plan state, step updates, and system-prompt injection during each iteration |
 | Multi-Agent | `delegate_to_agent` with depth limits and stateless child-Agent execution |
 | Persistence | SQLite Repository layer for Agents, Runs, Memory, API keys, Audit, Evaluation, and migrations |
@@ -234,7 +234,10 @@ Only explicitly parallel-safe tools run concurrently; tools with side effects re
 
 ### Memory
 
-- **Session memory** is process-local, scoped by `session_id`, and uses LRU eviction plus turn-aligned truncation.
+- **Session memory** is process-local and scoped by workspace, user, and session. Set
+  `AGENTOS_MEMORY__SESSION_COMPRESSION_ENABLED=true` to summarize older turns and keep
+  recent turns intact, including tool calls and their results. Compaction can add a model call
+  before the response. See [memory configuration](docs/configuration.md#记忆memory).
 - **Long-term memory** is persisted in SQLite and can be scoped to a Workspace or user.
 - Recall is keyword-based and bounded by recall count, character budget, and estimated token budget.
 - A run records `memory_recall_count` and `memory_context_chars` for observability.
