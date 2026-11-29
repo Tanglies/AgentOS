@@ -20,8 +20,7 @@ from agentos.api.schemas import (
     WorkspaceUpdateRequest,
 )
 from agentos.core.context import get_user_id
-from agentos.core.exceptions import ValidationError
-from agentos.core.pagination import KeysetCursor, decode_keyset_cursor
+from agentos.core.pagination import resolve_keyset_page
 from agentos.core.tenancy import DEFAULT_USER_ID
 from agentos.runtime.api_keys import Permission
 
@@ -66,15 +65,8 @@ async def list_workspaces(
     cursor: str | None = Query(default=None, description="上一页返回的 next_cursor"),
 ) -> WorkspaceListResponse:
     """按 Workspace id 返回稳定游标分页，同时保留 page/page_size。"""
-    if cursor and page is not None:
-        raise ValidationError(
-            "cursor cannot be combined with page",
-            details={"parameter": "cursor"},
-        )
+    resolved_page, resolved_page_size, position = resolve_keyset_page(page, page_size, cursor)
     user_id = _current_user_id()
-    resolved_page = 1 if cursor else (page or 1)
-    resolved_page_size = page_size or 100
-    position = decode_keyset_cursor(cursor) if cursor else None
     workspaces, total, next_cursor = service.list(
         user_id,
         page=resolved_page,
@@ -157,21 +149,27 @@ async def list_workspace_members(
     cursor: str | None = Query(default=None, description="上一页返回的 next_cursor"),
 ) -> WorkspaceMemberListResponse:
     """按成员 user id 返回稳定游标分页，同时保留 page/page_size。"""
-    if cursor and page is not None:
-        raise ValidationError(
-            "cursor cannot be combined with page",
-            details={"parameter": "cursor"},
-        )
-    resolved_page = 1 if cursor else (page or 1)
-    resolved_page_size = page_size or 100
-    position = decode_keyset_cursor(cursor) if cursor else None
-    return _member_list_response(
+    resolved_page, resolved_page_size, position = resolve_keyset_page(page, page_size, cursor)
+    members, total, next_cursor = service.list_members(
         workspace_id,
-        service,
         _current_user_id(),
         page=resolved_page,
         page_size=resolved_page_size,
         cursor=position,
+    )
+    return WorkspaceMemberListResponse(
+        items=[
+            WorkspaceMemberSummary.from_record(
+                member,
+                username=user.username if user is not None else "",
+                display_name=user.display_name if user is not None else "",
+            )
+            for member, user in members
+        ],
+        total=total,
+        page=resolved_page,
+        page_size=resolved_page_size,
+        next_cursor=next_cursor,
     )
 
 
@@ -302,36 +300,3 @@ async def remove_workspace_member(
         member_user_id=member_user_id,
     )
     return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-def _member_list_response(
-    workspace_id: int,
-    service: WorkspaceServiceDep,
-    user_id: int,
-    *,
-    page: int,
-    page_size: int,
-    cursor: KeysetCursor | None,
-) -> WorkspaceMemberListResponse:
-    members, total, next_cursor = service.list_members(
-        workspace_id,
-        user_id,
-        page=page,
-        page_size=page_size,
-        cursor=cursor,
-    )
-    items = [
-        WorkspaceMemberSummary.from_record(
-            member,
-            username=user.username if user is not None else "",
-            display_name=user.display_name if user is not None else "",
-        )
-        for member, user in members
-    ]
-    return WorkspaceMemberListResponse(
-        items=items,
-        total=total,
-        page=page,
-        page_size=page_size,
-        next_cursor=next_cursor,
-    )

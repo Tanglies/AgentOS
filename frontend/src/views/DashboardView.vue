@@ -1,7 +1,39 @@
+<script lang="ts">
+import { ref } from 'vue'
+import { getOverview, getReliability, getRuns, getUsage } from '@/api/dashboard'
+import type { DashboardOverview, DashboardReliability, DashboardUsage, RunSummary } from '@/types'
+
+// Retain the last results when navigating away from the overview.
+const overview = ref<DashboardOverview | null>(null)
+const reliability = ref<DashboardReliability | null>(null)
+const usage = ref<DashboardUsage | null>(null)
+const recentRuns = ref<RunSummary[]>([])
+const loading = ref(false)
+const error = ref('')
+const lastUpdated = ref('')
+
+async function refresh() {
+  loading.value = true
+  error.value = ''
+  try {
+    const [nextOverview, nextReliability, nextUsage, runs] = await Promise.all([
+      getOverview(), getReliability(), getUsage(), getRuns({ page: 1, page_size: 8 }),
+    ])
+    overview.value = nextOverview
+    reliability.value = nextReliability
+    usage.value = nextUsage
+    recentRuns.value = runs.items
+    lastUpdated.value = new Date().toISOString()
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : 'Failed to load dashboard'
+  } finally {
+    loading.value = false
+  }
+}
+</script>
+
 <script setup lang="ts">
 import { computed, onMounted } from 'vue'
-import { storeToRefs } from 'pinia'
-import { useDashboardStore } from '@/stores/dashboard'
 import MetricCard from '@/components/MetricCard.vue'
 import TrendChart from '@/components/TrendChart.vue'
 import DonutChart from '@/components/DonutChart.vue'
@@ -9,9 +41,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { formatCompact, formatDuration, formatNumber, formatPercent } from '@/utils/format'
 
-const store = useDashboardStore()
-const { overview, reliability, usage, recentRuns, loading, error, lastUpdated } = storeToRefs(store)
-onMounted(store.refresh)
+onMounted(refresh)
 
 const trendLabels = computed(() => recentRuns.value.slice().reverse().map((run) => run.created_at.slice(5, 10)))
 const runTrend = computed(() => recentRuns.value.slice().reverse().map(() => 1))
@@ -28,7 +58,7 @@ const donutData = computed(() => {
 <template>
   <div class="page">
     <PageHeader kicker="Agent observability" title="Overview Dashboard" description="A live view of Agent execution, reliability, resource consumption and tool activity.">
-      <div class="header-actions"><span v-if="lastUpdated" class="muted">Updated {{ new Date(lastUpdated).toLocaleTimeString() }}</span><el-button :loading="loading" @click="store.refresh">Refresh telemetry</el-button></div>
+      <div class="header-actions"><span v-if="lastUpdated" class="muted">Updated {{ new Date(lastUpdated).toLocaleTimeString() }}</span><el-button :loading="loading" @click="refresh">Refresh telemetry</el-button></div>
     </PageHeader>
     <div v-if="error" class="error-banner">{{ error }}</div>
     <el-skeleton v-if="loading && !overview" :rows="5" animated />

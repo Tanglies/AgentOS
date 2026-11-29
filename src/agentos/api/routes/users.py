@@ -6,8 +6,7 @@ from fastapi import APIRouter, Query, status
 
 from agentos.api.deps import UserServiceDep, require
 from agentos.api.schemas import UserCreateRequest, UserListResponse, UserSummary
-from agentos.core.exceptions import ValidationError
-from agentos.core.pagination import decode_keyset_cursor
+from agentos.core.pagination import resolve_keyset_page
 from agentos.runtime.api_keys import Permission
 
 router = APIRouter(prefix="/users", tags=["users"])
@@ -31,14 +30,7 @@ async def list_users(
     cursor: str | None = Query(default=None, description="上一页返回的 next_cursor"),
 ) -> UserListResponse:
     """按用户 id 返回稳定的 cursor 分页，同时保留 page/page_size。"""
-    if cursor and page is not None:
-        raise ValidationError(
-            "cursor cannot be combined with page",
-            details={"parameter": "cursor"},
-        )
-    resolved_page = 1 if cursor else (page or 1)
-    resolved_page_size = page_size or 100
-    position = decode_keyset_cursor(cursor) if cursor else None
+    resolved_page, resolved_page_size, position = resolve_keyset_page(page, page_size, cursor)
     records, total, next_cursor = service.list(
         page=resolved_page,
         page_size=resolved_page_size,

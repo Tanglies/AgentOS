@@ -18,11 +18,7 @@ from agentos.api.schemas import (
     ToolSummary,
     ToolUpdateRequest,
 )
-from agentos.core.exceptions import ValidationError
-from agentos.core.pagination import (
-    decode_keyset_cursor,
-    ensure_cursor_order,
-)
+from agentos.core.pagination import ensure_cursor_order, resolve_keyset_page
 from agentos.runtime.api_keys import Permission
 
 router = APIRouter(prefix="/agents", tags=["agents"])
@@ -44,14 +40,9 @@ async def list_agents(
     cursor: str | None = Query(default=None, description="上一页返回的 next_cursor"),
 ) -> AgentListResponse:
     """按名称返回 Agent，兼容 page/page_size 与稳定的 cursor 分页。"""
-    if cursor and page is not None:
-        raise ValidationError(
-            "cursor cannot be combined with page",
-            details={"parameter": "cursor"},
-        )
-    resolved_page = 1 if cursor else (page or 1)
-    resolved_page_size = page_size or 20
-    position = decode_keyset_cursor(cursor) if cursor else None
+    resolved_page, resolved_page_size, position = resolve_keyset_page(
+        page, page_size, cursor, default_size=20
+    )
     if position is not None:
         ensure_cursor_order(position.order, AGENT_ORDER)
     records, total, next_cursor = service.list(
