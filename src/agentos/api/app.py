@@ -288,3 +288,8 @@ def _register_exception_handlers(app: FastAPI) -> None:
 
 
 app = create_app()
+
+if __name__ == "__main__":
+    from agentos.cli import main
+
+    raise SystemExit(main(["serve", "--host", "127.0.0.1", "--port", "8000", "--reload"]))

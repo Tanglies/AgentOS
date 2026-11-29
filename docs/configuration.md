@@ -332,7 +332,7 @@ db = DatabaseManager(
 `Evaluator` 从 `RunRepository` 读取聚合数据，API 的评估响应保持既有格式；
 `Metric` 是可扩展抽象，额外指标可通过 `Evaluator.collect()` 获取。
 质量评估支持 JSONL Dataset、规则 Evaluator、工具轨迹、可选 Judge 和回归比较，
-详见 [Evaluation Framework](evaluation-framework.md)；工程指标见 [Evaluation](evaluation.md)。
+详见 [Evaluation Framework](evaluation-framework.md) 的工程指标和质量评估说明。
 
 ## 安全注意
 

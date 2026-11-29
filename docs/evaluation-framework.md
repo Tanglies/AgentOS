@@ -2,8 +2,7 @@
 
 ## 定位
 
-Phase 4 的 Evaluation 2.0 不再只统计系统指标，而是回答「Agent 是否按预期完成任务」。
-两类评估互补：
+AgentOS 同时衡量运行的工程指标和 Agent 的任务完成质量。
 
 | 类型 | 关注点 | 现有能力 |
 | --- | --- | --- |
@@ -11,6 +10,32 @@ Phase 4 的 Evaluation 2.0 不再只统计系统指标，而是回答「Agent �
 | 质量评估 | 输出质量、工具轨迹、安全边界、回归 | `EvaluationDataset` + `Evaluator` + `EvaluationRunner` |
 
 测试使用确定性 LLM 替身和 MockTransport，不调用真实收费模型，也不访问真实网络。
+
+## 工程指标
+
+`GET /api/v1/evaluation/summary` 聚合已有运行记录，可用 `agent=assistant` 筛选。
+
+| 指标 | 响应字段 |
+| --- | --- |
+| 延迟（毫秒） | `latency.avg` / `p50` / `p95` / `max` |
+| Token | `tokens.prompt` / `completion` / `total` / `avg_per_run` |
+| 成功率 | `runs` / `succeeded` / `failed` / `success_rate` |
+| 工具调用 | `tool_calls.total` / `avg_per_run` / `max_in_run` / `runs_with_tools` |
+
+分位数使用线性插值，空数据集返回 0。可通过继承 `agentos.evaluation.Metric` 扩展指标，实现
+`compute(aggregate: RunAggregate, durations: list[float])`。`Evaluator.collect()` 返回所有
+已配置指标，`Evaluator.summarize()` 返回固定结构的 `EvaluationSummary`。
+
+```python
+from agentos.evaluation import EvaluationReport, Evaluator
+
+summary = Evaluator(run_repository).summarize(agent="assistant")
+payload = EvaluationReport.as_dict(summary)
+markdown = EvaluationReport.as_markdown(summary)
+```
+
+`evaluation/metrics.py` 定义指标，`evaluation/collector.py` 实现聚合。
+旧导入路径 `agentos.runtime.evaluation` 继续转发到 `agentos.evaluation`。
 
 ## 组件
 

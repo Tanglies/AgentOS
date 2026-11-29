@@ -121,6 +121,23 @@ def decode_keyset_cursor(token: str) -> KeysetCursor:
         raise _invalid_cursor() from exc
 
 
+def resolve_keyset_page(
+    page: int | None,
+    page_size: int | None,
+    cursor: str | None,
+    *,
+    default_size: int = 100,
+) -> tuple[int, int, KeysetCursor | None]:
+    """Resolve list endpoints that support either a page number or a keyset cursor."""
+    if cursor and page is not None:
+        raise ValidationError(
+            "cursor cannot be combined with page",
+            details={"parameter": "cursor"},
+        )
+    position = decode_keyset_cursor(cursor) if cursor else None
+    return page or 1, page_size or default_size, position
+
+
 def ensure_cursor_order(
     cursor_order: str,
     requested_order: str,
@@ -182,4 +199,5 @@ __all__ = [
     "encode_keyset_cursor",
     "ensure_cursor_order",
     "ensure_cursor_row_id",
+    "resolve_keyset_page",
 ]
