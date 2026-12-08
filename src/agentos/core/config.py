@@ -203,6 +203,9 @@ class MemorySettings(BaseModel):
     default_session_id: str = "default"
     max_messages_per_session: int = Field(default=50, ge=1, le=1000)
     max_sessions: int = Field(default=1000, ge=1, le=100_000)
+    session_compression_enabled: bool = False
+    session_context_token_budget: int = Field(default=12_000, ge=256, le=1_000_000)
+    session_summary_max_tokens: int = Field(default=512, ge=32, le=4096)
 
     # 长期记忆：跨会话持久化到 SQLite，并按关键词检索召回
     long_term_enabled: bool = True

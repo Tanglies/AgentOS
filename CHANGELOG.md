@@ -3,6 +3,19 @@
 本项目的主要变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 2026-11-29
+
+### 新增
+
+- 为进程内短期记忆加入可选的滑动窗口与滚动摘要。保留最近的完整轮次，将移出窗口的历史合并进摘要。
+
+### 修改
+
+- 合并 Agent、用户、Workspace 和成员列表的分页参数处理，保留现有接口与分页行为。
+- 直接运行 API 模块时复用 CLI 的服务启动逻辑。
+- 将 Dashboard 的页面状态移回使用它的组件，移除两个 Pinia store、空壳组件与未使用的图标资源。
+- 将工程评测指标与质量评测说明合并到 `docs/evaluation-framework.md`。
+
 ## 2026-11-11
 
 ### 新增

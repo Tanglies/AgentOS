@@ -1,5 +1,16 @@
 const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1'
+const API_KEY_STORAGE = 'agentos-api-key'
 export const isDemoMode = import.meta.env.VITE_DEMO_MODE === 'true'
+
+export function getApiKey(): string {
+  return typeof window !== 'undefined' ? window.localStorage.getItem(API_KEY_STORAGE) ?? '' : ''
+}
+
+export function setApiKey(value: string): void {
+  if (typeof window === 'undefined') return
+  if (value) window.localStorage.setItem(API_KEY_STORAGE, value)
+  else window.localStorage.removeItem(API_KEY_STORAGE)
+}
 
 export class ApiError extends Error {
   readonly status: number
@@ -22,7 +33,7 @@ export async function apiRequest<T>(
     if (value !== undefined && value !== null && value !== '') query.set(key, String(value))
   })
   const suffix = query.toString() ? `?${query.toString()}` : ''
-  const apiKey = typeof window !== 'undefined' ? window.localStorage.getItem('agentos-api-key') : null
+  const apiKey = getApiKey()
   const response = await fetch(`${API_BASE}${path}${suffix}`, {
     headers: {
       Accept: 'application/json',

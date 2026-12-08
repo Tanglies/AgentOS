@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { RouterLink, RouterView, useRoute } from 'vue-router'
-import { useAppStore } from '@/stores/app'
+import { getApiKey, isDemoMode, setApiKey } from '@/api/client'
 
-const app = useAppStore()
 const route = useRoute()
+const sidebarCollapsed = ref(false)
 const apiDialog = ref(false)
-const apiKeyDraft = ref(app.apiKey)
+const apiKeyDraft = ref(getApiKey())
 const nav = [
   { label: 'Overview', path: '/dashboard', glyph: '◈', hint: 'Runtime pulse' },
   { label: 'Agents', path: '/agents', glyph: '◉', hint: 'Active roster' },
@@ -17,11 +17,14 @@ const nav = [
 ]
 const active = computed(() => route.path)
 const currentTitle = computed(() => String(route.meta.title || 'Dashboard'))
-function saveApiKey() { app.setApiKey(apiKeyDraft.value.trim()); apiDialog.value = false }
+function saveApiKey() {
+  setApiKey(apiKeyDraft.value.trim())
+  apiDialog.value = false
+}
 </script>
 
 <template>
-  <div class="app-shell" :class="{ collapsed: app.sidebarCollapsed }">
+  <div class="app-shell" :class="{ collapsed: sidebarCollapsed }">
     <aside class="sidebar">
       <RouterLink to="/dashboard" class="brand"><span class="brand-mark">AO</span><span class="brand-copy"><strong>AgentOS</strong><small>Observability</small></span></RouterLink>
       <div class="workspace-chip"><span class="status-dot" /> workspace / default</div>
@@ -37,8 +40,8 @@ function saveApiKey() { app.setApiKey(apiKeyDraft.value.trim()); apiDialog.value
     </aside>
     <main class="main-area">
       <header class="topbar">
-        <div class="topbar-left"><button class="collapse-button" @click="app.toggleSidebar()">☰</button><div><span class="topbar-label">AgentOS / </span><strong>{{ currentTitle }}</strong></div></div>
-        <div class="topbar-right"><span v-if="app.demoMode" class="demo-badge">DEMO MODE</span><span class="live-badge"><span class="status-dot" /> live telemetry</span><button class="avatar">AO</button></div>
+        <div class="topbar-left"><button class="collapse-button" @click="sidebarCollapsed = !sidebarCollapsed">☰</button><div><span class="topbar-label">AgentOS / </span><strong>{{ currentTitle }}</strong></div></div>
+        <div class="topbar-right"><span v-if="isDemoMode" class="demo-badge">DEMO MODE</span><span class="live-badge"><span class="status-dot" /> live telemetry</span><button class="avatar">AO</button></div>
       </header>
       <div class="content"><RouterView /></div>
     </main>
